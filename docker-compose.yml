@@ -1,0 +1,18 @@
+services:
+  hl7-server:
+    build: .
+    container_name: hl7-server
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+      # Conformance profiles are configuration, not code. Mounted read-only so
+      # onboarding a provider — or supporting a new message type from one we
+      # already have — is a file plus `docker compose restart`, not a rebuild.
+      - ./config:/app/config:ro
+    environment:
+      - DB_PATH=/app/data/messages.db
+      - PORT=8080
+      - PROFILE_DIR=/app/config/profiles
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    restart: unless-stopped

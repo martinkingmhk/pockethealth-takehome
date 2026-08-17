@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS audit_log;
+DROP TABLE IF EXISTS dead_letters;
+DROP TABLE IF EXISTS observations;
+DROP TABLE IF EXISTS messages;
+DROP TABLE IF EXISTS raw_messages;

@@ -1,0 +1,12 @@
+data/*.db
+data/*.db-shm
+data/*.db-wal
+*.db
+.env
+vendor/
+.idea/
+.vscode/
+*.log
+node_modules/
+__pycache__/
+*.pyc

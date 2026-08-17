@@ -1,0 +1,132 @@
+# Template for supporting a new message type.
+#
+# Copy to <type>-<trigger>.yaml in this directory and edit. The `.example`
+# suffix keeps this file from being loaded — the registry only reads *.yaml and
+# *.yml.
+#
+# IMPORTANT: profiles are selected on MSH-9 alone, so a profile is per *message
+# type*, not per provider. Whatever you write here applies to every sender of
+# that message type — the provider you are onboarding and the three after them.
+# Write rules that are safe for a sender nobody has looked at yet, and resist
+# encoding what you learned from one provider's samples.
+#
+# Checklist before you commit one of these:
+#   1. Check no existing profile already claims this MSH-9 pattern. Exactly one
+#      profile may claim a pattern; the loader rejects a second.
+#   2. Only list a field under `required_fields` if a message without it is
+#      genuinely unusable *for any sender*. Every entry is a message you will
+#      dead-letter, possibly from a provider you have never spoken to. The same
+#      goes double for the optional `value` key (below) — it pins the field to
+#      one exact value across every sender of this message type, not just
+#      requires it be present.
+#   3. Name every required field the way a human would say it. The name is what
+#      appears in the dead letter queue, and whoever reads it will not have the
+#      v2.5 spec open.
+#   4. Put the repeating result segment LAST under `segments:`. The truncation
+#      inference treats a wholly absent final segment as evidence the message
+#      was cut off in transmission.
+#   5. Run `go test ./internal/hl7/` — every profile in this directory is loaded
+#      and validated by the test suite, so a typo fails CI rather than
+#      production.
+
+profile: example-oru-r30 # must be unique across this directory
+description: >
+  One or two sentences: what this message type carries and anything surprising
+  about it.
+
+# The only selection criterion is MSH-9, and it is mandatory. "ORU" matches any
+# ORU trigger event; "ORU^R30" matches only that one and wins over the bare form.
+#
+# Sending application (MSH-3) and facility (MSH-4) are deliberately NOT selection
+# criteria: the sender populates them, so selecting on them would let a sender
+# choose which rules they are judged by. See README.md.
+match:
+  message_type:
+    - ORU^R30
+
+segments:
+  - id: MSH
+    min: 1
+    max: 1 # max 0 or omitted means unbounded
+    required_fields:
+      - { field: 1, name: field separator }
+      - { field: 2, name: encoding characters }
+      - { field: 9, name: message type }
+      - { field: 10, name: message control ID }
+
+  - id: PID
+    min: 1
+    required_fields:
+      - { field: 3, name: patient identifier list }
+
+  - id: OBR
+    min: 1
+    required_fields:
+      - { field: 4, name: universal service identifier }
+
+  - id: OBX
+    min: 1
+    required_fields:
+      - { field: 2, name: value type }
+      - { field: 11, name: observation result status }
+      # `value` is optional and rare: it doesn't just require the field be
+      # present, it rejects any message where the field doesn't match exactly.
+      # Compared against the field's first repetition, whole-component text.
+      # - { field: 11, name: observation result status, value: "F" }
+
+# Where each stored column comes from. Numbers are HL7's own 1-based field and
+# component numbering. Omit any line the provider does not send; it stores empty
+# rather than failing.
+#
+# Optional selectors for HL7's deeper nesting, both defaulting to the safe side:
+#   repetition:   omit for the first repetition; -1 for the whole field
+#   subcomponent: omit for the first subcomponent; -1 for the whole component
+#
+# The defaults matter. A family name sent as "DOE&SMITH" stores as "DOE"; an
+# assigning authority sent as "HOSP&1.2.3.4&ISO" stores as "HOSP". Ask for -1
+# only when the composite itself is the value you want.
+#
+# `sending_application`, `sending_facility` and `control_id` are mandatory:
+# together (MSH-3, MSH-4, MSH-10) they are the deduplication key. A record
+# missing any of them cannot be traced or correctly superseded.
+mapping:
+  control_id: { segment: MSH, field: 10 }
+  sending_application: { segment: MSH, field: 3 }
+  sending_facility: { segment: MSH, field: 4 }
+  receiving_application: { segment: MSH, field: 5 }
+  receiving_facility: { segment: MSH, field: 6 }
+  message_datetime: { segment: MSH, field: 7 }
+  processing_id: { segment: MSH, field: 11, component: 1 }
+  version: { segment: MSH, field: 12, component: 1 }
+
+  patient_identifier: { segment: PID, field: 3, component: 1 }
+  patient_id_authority: { segment: PID, field: 3, component: 4 }
+  patient_family_name: { segment: PID, field: 5, component: 1 }
+  patient_given_name: { segment: PID, field: 5, component: 2 }
+  patient_middle_name: { segment: PID, field: 5, component: 3 }
+  patient_dob: { segment: PID, field: 7 }
+  patient_sex: { segment: PID, field: 8 }
+
+  # The repeating order group (ORDER_OBSERVATION): one OBR and the OBX results
+  # reported against it. Nested rather than flat because a message can carry
+  # more than one order, each with its own results — every OBX belongs to
+  # whichever OBR most recently preceded it, not to the message as a whole.
+  order:
+    segment: OBR
+    placer_order_number: { field: 2, component: 1 }
+    filler_order_number: { field: 3, component: 1 }
+    service_code: { field: 4, component: 1 }
+    service_text: { field: 4, component: 2 }
+    observation_datetime: { field: 7 }
+
+    # The repeating segment carrying this order's results. Each occurrence
+    # becomes a row.
+    observations:
+      segment: OBX
+      set_id: { field: 1 }
+      value_type: { field: 2 }
+      code: { field: 3, component: 1 }
+      code_text: { field: 3, component: 2 }
+      value: { field: 5, repetition: -1 } # keep every repetition of a narrative
+      result_status: { field: 11 }
+      abnormal_flag: { field: 8 }

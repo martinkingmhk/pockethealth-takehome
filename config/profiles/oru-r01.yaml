@@ -1,0 +1,131 @@
+# ORU^R01 — radiology and laboratory results.
+#
+# Selection is on MSH-9 alone, so this is THE rulebook for ORU^R01: it applies
+# to Woodbine Health, to the three providers behind them, and to any sender
+# nobody has looked at yet.
+#
+# That constraint drives everything below. Rules here are plain HL7 v2.5 required
+# fields and standard field positions, deliberately no stricter. Anything
+# inferred from one provider's sample messages would be imposed on every other
+# provider, and a rule that is right for Woodbine's RIS is a rejected message for
+# someone whose interface engine is merely different rather than wrong.
+#
+# Deliberately NOT enforced here, though Woodbine's samples would support it:
+#   OBX-3  (observation identifier)   — present in every Woodbine sample, but a
+#                                       narrative-only sender may reasonably omit it.
+
+profile: oru-r01
+description: >
+  Baseline ORU^R01 handling for every sender. Standard v2.5 conformance,
+  standard field positions, no provider-specific assumptions.
+
+# The only selection criterion is MSH-9. "ORU^R01" matches that trigger event
+# exactly; a bare "ORU" would match any ORU trigger and lose to this one.
+match:
+  message_type:
+    - ORU^R01
+
+# Conformance rules. `required_fields` are the fields whose absence makes the
+# message unusable; everything else is optional and simply mapped when present.
+#
+# Names matter: they are what appears in the dead letter queue
+segments:
+  - id: MSH
+    min: 1
+    max: 1
+    required_fields:
+      - { field: 1, name: field separator }
+      - { field: 2, name: encoding characters }
+      - { field: 9, name: message type }
+      - { field: 10, name: message control ID }
+      - { field: 12, name: version ID }
+
+  # max: 1 — real ORU^R01 allows a repeating PATIENT_RESULT group (more than
+  # one patient in a message), but this parser has no notion of which OBR
+  # belongs to which PID. A second patient would silently have their results
+  # attributed to the first patient's demographics rather than merely being
+  # rejected, which is worse than a dead letter — reject it instead.
+  - id: PID
+    min: 1
+    max: 1
+    required_fields:
+      - { field: 3, name: patient identifier list }
+
+  - id: OBR
+    min: 1
+    required_fields:
+      - { field: 4, name: universal service identifier }
+
+  # OBX must come last: the truncation inference treats a wholly absent final
+  # segment as evidence the message was cut off in transmission.
+  - id: OBX
+    min: 1
+    required_fields:
+      - { field: 2, name: value type }
+      # The strictest rule here. OBX-11 is required by v2.5 and its absence is
+      # how a report cut off mid-transmission is detected. If a provider turns
+      # out to omit it legitimately, this is the line to delete — which is the
+      # whole point of the rules being a file.
+      - { field: 11, name: observation result status }
+
+# Where each stored field comes from. Field and component numbers are HL7's own
+# 1-based numbering, so this reads the same way an interface spec does.
+#
+# sending_application, sending_facility and control_id are mandatory: together
+# (MSH-3, MSH-4, MSH-10) they are the deduplication key.
+#
+# Two optional selectors handle HL7's deeper nesting, and the defaults are the
+# safe ones — omit them and you get the first repetition and the first
+# subcomponent, which is what a single value almost always means:
+#
+#   repetition:   -1 keeps the whole field, repeat separators and all
+#   subcomponent: -1 keeps the whole component, e.g. an assigning authority
+#                 as "HOSP&1.2.3.4&ISO" rather than just "HOSP"
+#
+mapping:
+  control_id: { segment: MSH, field: 10 }
+  sending_application: { segment: MSH, field: 3 }
+  sending_facility: { segment: MSH, field: 4 }
+  receiving_application: { segment: MSH, field: 5 }
+  receiving_facility: { segment: MSH, field: 6 }
+  message_datetime: { segment: MSH, field: 7 }
+  processing_id: { segment: MSH, field: 11, component: 1 }
+  version: { segment: MSH, field: 12, component: 1 }
+
+  patient_identifier: { segment: PID, field: 3, component: 1 }
+  patient_id_authority: { segment: PID, field: 3, component: 4 }
+  patient_family_name: { segment: PID, field: 5, component: 1 }
+  patient_given_name: { segment: PID, field: 5, component: 2 }
+  patient_middle_name: { segment: PID, field: 5, component: 3 }
+  patient_dob: { segment: PID, field: 7 }
+  patient_sex: { segment: PID, field: 8 }
+
+  # The repeating order group (ORDER_OBSERVATION in the standard's terms): one
+  # OBR and the OBX results reported against it. Real ORU^R01 allows more than
+  # one order per message — a patient with both a chest X-ray and a CT
+  # reported in the same transmission is two of these, not one. Every OBX
+  # belongs to whichever OBR most recently preceded it.
+  order:
+    segment: OBR
+    placer_order_number: { field: 2, component: 1 }
+    filler_order_number: { field: 3, component: 1 }
+    service_code: { field: 4, component: 1 }
+    service_text: { field: 4, component: 2 }
+    observation_datetime: { field: 7 }
+
+    # The repeating segment carrying the report narrative for this order.
+    # Every occurrence becomes a row; their values are joined in order to
+    # form the order's report text.
+    observations:
+      segment: OBX
+      set_id: { field: 1 }
+      value_type: { field: 2 }
+      code: { field: 3, component: 1 }
+      code_text: { field: 3, component: 2 }
+      # repetition -1: OBX-5 may legitimately repeat, and a narrative is not
+      # something to silently truncate to its first repetition. Keeping the
+      # raw field leaves any repeat separator visible in the report rather
+      # than dropping text nobody would know was missing.
+      value: { field: 5, repetition: -1 }
+      result_status: { field: 11 }
+      abnormal_flag: { field: 8 }
